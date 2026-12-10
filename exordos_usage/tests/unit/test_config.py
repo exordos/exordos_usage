@@ -14,15 +14,15 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from pathlib import Path
+import pathlib
 
+import jinja2
 import yaml
-from jinja2 import Environment, StrictUndefined
 from oslo_config import cfg
 
 from exordos_usage.common import config
 
-ROOT = Path(__file__).parents[3]
+ROOT = pathlib.Path(__file__).parents[3]
 
 
 def test_python_options_read_rendered_template(tmp_path, monkeypatch):
@@ -38,7 +38,7 @@ def test_python_options_read_rendered_template(tmp_path, monkeypatch):
         "IAM_AUDIENCE": "test",
         "JWKS_KEY": "key",
     }
-    template = Environment(undefined=StrictUndefined).from_string(
+    template = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(
         (ROOT / "etc/exordos_usage/exordos_usage.conf.j2").read_text()
     )
     path = tmp_path / "exordos_usage.conf"

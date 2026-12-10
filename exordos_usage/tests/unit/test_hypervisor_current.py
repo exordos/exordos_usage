@@ -14,14 +14,14 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from unittest.mock import Mock, patch
-from uuid import uuid4
+import uuid as _uuid
+from unittest import mock
 
 import pytest
-from webob import Request
+import webob
 
-from exordos_usage.common.clients import Core
-from exordos_usage.tests.functional.test_api import authenticated_app
+from exordos_usage.common import clients
+from exordos_usage.tests.functional import test_api
 
 PATH = "/v1/usage/hypervisors/current/"
 
@@ -29,18 +29,20 @@ PATH = "/v1/usage/hypervisors/current/"
 @pytest.fixture(autouse=True)
 def unused_database_session():
     # WSGI middleware opens a session even though this endpoint does not use it.
-    with patch("restalchemy.storage.sql.engines.engine_factory.get_engine") as engine:
+    with mock.patch(
+        "restalchemy.storage.sql.engines.engine_factory.get_engine"
+    ) as engine:
         yield
         engine.return_value.get_session.return_value.execute.assert_not_called()
 
 
 def test_host_snapshot_uses_authorized_core_node():
-    host, node = uuid4(), uuid4()
-    app, token = authenticated_app(uuid4())
+    host, node = _uuid.uuid4(), _uuid.uuid4()
+    app, token = test_api.authenticated_app(_uuid.uuid4())
     with (
-        patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup,
-        patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
-        patch("exordos_usage.user_api.api.controllers.cfg", Mock()),
+        mock.patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup,
+        mock.patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
+        mock.patch("exordos_usage.user_api.api.controllers.cfg", mock.Mock()),
     ):
         lookup.return_value = (
             200,
@@ -52,7 +54,7 @@ def test_host_snapshot_uses_authorized_core_node():
             "memory": None,
             "disk": None,
         }
-        response = Request.blank(
+        response = webob.Request.blank(
             PATH + f"?hypervisor_uuid={host}",
             headers={"Authorization": "Bearer " + token},
         ).get_response(app)
@@ -76,15 +78,20 @@ def test_host_snapshot_uses_authorized_core_node():
     ],
 )
 def test_host_access_and_upstream_failures(scenario, expected):
-    app, token = authenticated_app(uuid4(), "no_permission")
+    app, token = test_api.authenticated_app(_uuid.uuid4(), "no_permission")
     with (
-        patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup,
-        patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
-        patch("exordos_usage.user_api.api.controllers.cfg", Mock()),
+        mock.patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup,
+        mock.patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
+        mock.patch("exordos_usage.user_api.api.controllers.cfg", mock.Mock()),
     ):
         lookup.return_value = (
             200,
-            {"driver_spec": {"kind": "exordos_local_hyper", "node": str(uuid4())}},
+            {
+                "driver_spec": {
+                    "kind": "exordos_local_hyper",
+                    "node": str(_uuid.uuid4()),
+                }
+            },
         )
         if scenario == "invalid_token":
             lookup.return_value = 401, None
@@ -101,8 +108,8 @@ def test_host_access_and_upstream_failures(scenario, expected):
             lookup.side_effect = RuntimeError("private details")
         if scenario == "metrics_outage":
             metrics.return_value.current.side_effect = RuntimeError("private details")
-        response = Request.blank(
-            PATH + f"?hypervisor_uuid={uuid4()}",
+        response = webob.Request.blank(
+            PATH + f"?hypervisor_uuid={_uuid.uuid4()}",
             headers={"Authorization": "Bearer " + token},
         ).get_response(app)
         assert response.status_int == expected
@@ -118,15 +125,15 @@ def test_host_access_and_upstream_failures(scenario, expected):
     [
         "",
         "hypervisor_uuid=bad",
-        f"hypervisor_uuid={uuid4()}&hypervisor_uuid={uuid4()}",
-        f"hypervisor_uuid={uuid4()}&project_id={uuid4()}",
-        f"hypervisor_uuid={uuid4()}&realm_uuid={uuid4()}",
+        f"hypervisor_uuid={_uuid.uuid4()}&hypervisor_uuid={_uuid.uuid4()}",
+        f"hypervisor_uuid={_uuid.uuid4()}&project_id={_uuid.uuid4()}",
+        f"hypervisor_uuid={_uuid.uuid4()}&realm_uuid={_uuid.uuid4()}",
     ],
 )
 def test_invalid_host_query_never_contacts_upstreams(query):
-    app, token = authenticated_app(uuid4())
-    with patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup:
-        response = Request.blank(
+    app, token = test_api.authenticated_app(_uuid.uuid4())
+    with mock.patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup:
+        response = webob.Request.blank(
             PATH + "?" + query, headers={"Authorization": "Bearer " + token}
         ).get_response(app)
         assert response.status_int == 400
@@ -134,32 +141,34 @@ def test_invalid_host_query_never_contacts_upstreams(query):
 
 
 def test_anonymous_host_query_is_rejected():
-    app, _ = authenticated_app(uuid4())
-    with patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup:
-        response = Request.blank(PATH + f"?hypervisor_uuid={uuid4()}").get_response(app)
+    app, _ = test_api.authenticated_app(_uuid.uuid4())
+    with mock.patch("exordos_usage.user_api.api.controllers.Core.hypervisor") as lookup:
+        response = webob.Request.blank(
+            PATH + f"?hypervisor_uuid={_uuid.uuid4()}"
+        ).get_response(app)
         assert response.status_int == 401
         lookup.assert_not_called()
 
 
 @pytest.mark.parametrize("status", [200, 403, 404, 302, 401, 500])
 def test_core_lookup_uses_caller_token_without_redirects(status):
-    host = uuid4()
-    response = Mock(status_code=status)
+    host = _uuid.uuid4()
+    response = mock.Mock(status_code=status)
     response.json.return_value = {"uuid": str(host), "driver_spec": {}}
     with (
-        patch(
+        mock.patch(
             "exordos_usage.common.clients.requests.get", return_value=response
         ) as get,
-        patch("exordos_usage.common.clients.cfg") as config,
+        mock.patch("exordos_usage.common.clients.cfg") as config,
     ):
         config.CONF.ecosystem.core_endpoint = "http://core/"
         if status in (200, 401, 403, 404):
-            code, body = Core.hypervisor(host, "Bearer caller")
+            code, body = clients.Core.hypervisor(host, "Bearer caller")
             assert code == status
             assert body == (response.json.return_value if status == 200 else None)
         else:
-            with pytest.raises(ValueError):
-                Core.hypervisor(host, "Bearer caller")
+            with pytest.raises(ValueError, match="Core resource lookup failed"):
+                clients.Core.hypervisor(host, "Bearer caller")
         get.assert_called_once_with(
             f"http://core/v1/compute/hypervisors/{host}",
             headers={"Authorization": "Bearer caller"},
@@ -169,25 +178,25 @@ def test_core_lookup_uses_caller_token_without_redirects(status):
 
 
 def test_core_lookup_rejects_wrong_identity():
-    response = Mock(status_code=200)
-    response.json.return_value = {"uuid": str(uuid4())}
+    response = mock.Mock(status_code=200)
+    response.json.return_value = {"uuid": str(_uuid.uuid4())}
     with (
-        patch("exordos_usage.common.clients.requests.get", return_value=response),
-        patch("exordos_usage.common.clients.cfg") as config,
+        mock.patch("exordos_usage.common.clients.requests.get", return_value=response),
+        mock.patch("exordos_usage.common.clients.cfg") as config,
     ):
         config.CONF.ecosystem.core_endpoint = "http://core"
         with pytest.raises(ValueError, match="different resource"):
-            Core.hypervisor(uuid4(), "Bearer caller")
+            clients.Core.hypervisor(_uuid.uuid4(), "Bearer caller")
 
 
 @pytest.mark.parametrize("status", [200, 401, 403, 404, 503])
 def test_node_current_uses_node_access_and_shared_measurements(status):
-    node = uuid4()
-    app, token = authenticated_app(uuid4(), "no_permission")
+    node = _uuid.uuid4()
+    app, token = test_api.authenticated_app(_uuid.uuid4(), "no_permission")
     with (
-        patch("exordos_usage.user_api.api.controllers.Core.node") as lookup,
-        patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
-        patch("exordos_usage.user_api.api.controllers.cfg", Mock()),
+        mock.patch("exordos_usage.user_api.api.controllers.Core.node") as lookup,
+        mock.patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
+        mock.patch("exordos_usage.user_api.api.controllers.cfg", mock.Mock()),
     ):
         lookup.return_value = status, {"uuid": str(node)}
         if status == 503:
@@ -198,7 +207,7 @@ def test_node_current_uses_node_access_and_shared_measurements(status):
             "memory": None,
             "disk": None,
         }
-        response = Request.blank(
+        response = webob.Request.blank(
             f"/v1/usage/nodes/current/?node_uuid={node}",
             headers={"Authorization": "Bearer " + token},
         ).get_response(app)
@@ -219,17 +228,17 @@ def test_node_current_uses_node_access_and_shared_measurements(status):
 
 
 def test_core_node_lookup_uses_node_collection():
-    node = uuid4()
-    response = Mock(status_code=200)
+    node = _uuid.uuid4()
+    response = mock.Mock(status_code=200)
     response.json.return_value = {"uuid": str(node)}
     with (
-        patch(
+        mock.patch(
             "exordos_usage.common.clients.requests.get", return_value=response
         ) as get,
-        patch("exordos_usage.common.clients.cfg") as config,
+        mock.patch("exordos_usage.common.clients.cfg") as config,
     ):
         config.CONF.ecosystem.core_endpoint = "http://core/"
-        assert Core.node(node, "Bearer caller")[0] == 200
+        assert clients.Core.node(node, "Bearer caller")[0] == 200
         assert get.call_args.args[0] == f"http://core/v1/compute/nodes/{node}"
 
 
@@ -238,10 +247,10 @@ def test_core_node_lookup_uses_node_collection():
 )
 def test_current_lookup_obeys_restalchemy_resource_routing(collection, key):
     from restalchemy.api import applications, controllers, routes
-    from restalchemy.api.middlewares.errors import ErrorsHandlerMiddleware
+    from restalchemy.api.middlewares import errors
 
-    resource, node = uuid4(), uuid4()
-    app, token = authenticated_app(uuid4(), "no_permission")
+    resource, node = _uuid.uuid4(), _uuid.uuid4()
+    app, token = test_api.authenticated_app(_uuid.uuid4(), "no_permission")
 
     class ComputeResourceController(controllers.Controller):
         def get(self, uuid):
@@ -270,12 +279,12 @@ def test_current_lookup_obeys_restalchemy_resource_routing(collection, key):
     class RootRoute(routes.RootRoute):
         v1 = routes.route(VersionRoute)
 
-    core = ErrorsHandlerMiddleware(applications.WSGIApp(RootRoute))
+    core = errors.ErrorsHandlerMiddleware(applications.WSGIApp(RootRoute))
 
     def core_get(url, headers, **kwargs):
-        response = Request.blank(url, headers=headers).get_response(core)
-        return Mock(
-            status_code=response.status_int, json=Mock(return_value=response.json)
+        response = webob.Request.blank(url, headers=headers).get_response(core)
+        return mock.Mock(
+            status_code=response.status_int, json=mock.Mock(return_value=response.json)
         )
 
     # The framework distinguishes resource URLs from collection URLs.
@@ -287,14 +296,14 @@ def test_current_lookup_obeys_restalchemy_resource_routing(collection, key):
         == 404
     )
     with (
-        patch("exordos_usage.common.clients.requests.get", side_effect=core_get),
-        patch("exordos_usage.common.clients.cfg") as config,
-        patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
-        patch("exordos_usage.user_api.api.controllers.cfg", Mock()),
+        mock.patch("exordos_usage.common.clients.requests.get", side_effect=core_get),
+        mock.patch("exordos_usage.common.clients.cfg") as config,
+        mock.patch("exordos_usage.user_api.api.controllers.Victoria") as metrics,
+        mock.patch("exordos_usage.user_api.api.controllers.cfg", mock.Mock()),
     ):
         config.CONF.ecosystem.core_endpoint = "http://core"
         metrics.return_value.current.return_value = {"status": "no_data"}
-        response = Request.blank(
+        response = webob.Request.blank(
             f"/v1/usage/{collection}/current/?{key}={resource}",
             headers={"Authorization": "Bearer " + token},
         ).get_response(app)

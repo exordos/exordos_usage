@@ -14,15 +14,15 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from datetime import datetime, timezone
-from unittest.mock import Mock, patch
-from uuid import uuid4
+import datetime
+import uuid
+from unittest import mock
 
 import pytest
 
-from exordos_usage.common.clients import Victoria
+from exordos_usage.common import clients
 
-NOW = datetime(2026, 10, 23, 8, tzinfo=timezone.utc)
+NOW = datetime.datetime(2026, 10, 23, 8, tzinfo=datetime.timezone.utc)
 
 
 def row(value, **labels):
@@ -43,9 +43,9 @@ def filesystem(total=100, free=60, available=55):
 
 
 def test_current_utilization_and_exact_node_selector():
-    client = Victoria("http://vm", "reader", "secret")
-    resource = uuid4()
-    with patch.object(
+    client = clients.Victoria("http://vm", "reader", "secret")
+    resource = uuid.uuid4()
+    with mock.patch.object(
         client,
         "query",
         side_effect=[
@@ -80,9 +80,9 @@ def test_current_utilization_and_exact_node_selector():
 
 
 def test_missing_or_stale_node_identity_does_not_query_other_nodes():
-    client = Victoria("http://vm", "reader", "secret")
-    with patch.object(client, "query", return_value=[]) as query:
-        result = client.current(uuid4(), NOW)
+    client = clients.Victoria("http://vm", "reader", "secret")
+    with mock.patch.object(client, "query", return_value=[]) as query:
+        result = client.current(uuid.uuid4(), NOW)
     assert result["status"] == "no_data"
     assert result["cpu"] is result["memory"] is result["disk"] is None
     query.assert_called_once()
@@ -98,8 +98,8 @@ def test_missing_or_stale_node_identity_does_not_query_other_nodes():
     ],
 )
 def test_missing_invalid_and_zero_measurements(cpu, total, available, status):
-    client = Victoria("http://vm", "reader", "secret")
-    with patch.object(
+    client = clients.Victoria("http://vm", "reader", "secret")
+    with mock.patch.object(
         client,
         "query",
         side_effect=[
@@ -110,7 +110,7 @@ def test_missing_invalid_and_zero_measurements(cpu, total, available, status):
             [],
         ],
     ):
-        result = client.current(uuid4(), NOW)
+        result = client.current(uuid.uuid4(), NOW)
     assert result["status"] == status
     if total == available == 8:
         assert result["cpu"]["used_cores"] == 0
@@ -118,19 +118,19 @@ def test_missing_invalid_and_zero_measurements(cpu, total, available, status):
 
 
 def test_ambiguous_exporters_are_rejected():
-    client = Victoria("http://vm", "reader", "secret")
-    with patch.object(
+    client = clients.Victoria("http://vm", "reader", "secret")
+    with mock.patch.object(
         client, "query", return_value=[row(1, hostname="a"), row(1, hostname="b")]
     ):
         with pytest.raises(ValueError, match="Ambiguous"):
-            client.current(uuid4(), NOW)
+            client.current(uuid.uuid4(), NOW)
 
 
 def test_query_errors_are_not_missing_measurements():
-    client = Victoria("http://vm", "reader", "secret")
-    response = Mock()
+    client = clients.Victoria("http://vm", "reader", "secret")
+    response = mock.Mock()
     response.json.return_value = {"status": "error"}
-    with patch("exordos_usage.common.clients.requests.get", return_value=response):
+    with mock.patch("exordos_usage.common.clients.requests.get", return_value=response):
         with pytest.raises(ValueError, match="Invalid VictoriaMetrics"):
             client.query("up", NOW)
 
@@ -166,11 +166,11 @@ def test_query_errors_are_not_missing_measurements():
     ],
 )
 def test_root_filesystem_measurements(samples, expected):
-    client = Victoria("http://vm", "reader", "secret")
-    with patch.object(
+    client = clients.Victoria("http://vm", "reader", "secret")
+    with mock.patch.object(
         client, "query", side_effect=[[row(1, hostname="realm")], [], [], [], samples]
     ) as query:
-        result = client.current(uuid4(), NOW)
+        result = client.current(uuid.uuid4(), NOW)
     assert result["disk"] == expected
     assert result["status"] == ("partial" if expected else "no_data")
     assert 'mountpoint="/"' in query.call_args.args[0]
@@ -184,9 +184,9 @@ def test_ambiguous_root_filesystem_is_rejected(mismatch):
         samples[-1]["metric"]["device"] = "/dev/vdb1"
     else:
         samples.append(samples[0])
-    client = Victoria("http://vm", "reader", "secret")
-    with patch.object(
+    client = clients.Victoria("http://vm", "reader", "secret")
+    with mock.patch.object(
         client, "query", side_effect=[[row(1, hostname="realm")], [], [], [], samples]
     ):
         with pytest.raises(ValueError, match="filesystem samples"):
-            client.current(uuid4(), NOW)
+            client.current(uuid.uuid4(), NOW)

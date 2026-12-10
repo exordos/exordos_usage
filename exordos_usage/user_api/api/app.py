@@ -19,7 +19,7 @@ from restalchemy.api import applications, routes
 from restalchemy.openapi import structures
 
 from exordos_usage import version
-from exordos_usage.common.openapi import UsageOpenApiEngine
+from exordos_usage.common import openapi
 from exordos_usage.user_api.api import routes as app_routes
 from exordos_usage.user_api.api import versions
 
@@ -36,7 +36,7 @@ def get_api_application():
 
 
 def get_openapi_engine():
-    return UsageOpenApiEngine(
+    return openapi.UsageOpenApiEngine(
         info=structures.OpenApiInfo(
             title="Exordos Usage v1 User API",
             version=version.version_info,

@@ -22,7 +22,7 @@ import webob
 from restalchemy.api import applications, constants, contexts
 from restalchemy.openapi import engines
 
-from exordos_usage.user_api.dm.usage import UsageUnit
+from exordos_usage.user_api.dm import usage
 
 
 class UsageOpenApiEngine(engines.OpenApiEngine):
@@ -102,7 +102,10 @@ def add_report_specs(spec):
                     "ram_used",
                 ],
             },
-            "unit": {"type": "string", "enum": [unit.value for unit in UsageUnit]},
+            "unit": {
+                "type": "string",
+                "enum": [unit.value for unit in usage.UsageUnit],
+            },
             "quantity": {
                 "type": "string",
                 "nullable": True,
@@ -266,9 +269,9 @@ def add_report_specs(spec):
 
 
 def add_hypervisor_current_spec(spec):
-    from copy import deepcopy
+    import copy
 
-    schema = deepcopy(spec["components"]["schemas"]["UsageCurrent"])
+    schema = copy.deepcopy(spec["components"]["schemas"]["UsageCurrent"])
     for name in ("project_id", "realm_uuid"):
         del schema["properties"][name]
         schema["required"].remove(name)
@@ -316,15 +319,15 @@ def add_hypervisor_current_spec(spec):
 
 
 def add_node_current_spec(spec):
-    from copy import deepcopy
+    import copy
 
-    schema = deepcopy(spec["components"]["schemas"]["HypervisorUsageCurrent"])
+    schema = copy.deepcopy(spec["components"]["schemas"]["HypervisorUsageCurrent"])
     del schema["properties"]["hypervisor_uuid"]
     schema["required"].remove("hypervisor_uuid")
     schema["properties"]["node_uuid"] = {"type": "string", "format": "uuid"}
     schema["required"].append("node_uuid")
     spec["components"]["schemas"]["NodeUsageCurrent"] = schema
-    operation = deepcopy(spec["paths"]["/v1/usage/hypervisors/current/"]["get"])
+    operation = copy.deepcopy(spec["paths"]["/v1/usage/hypervisors/current/"]["get"])
     operation.update(
         summary="Read current compute node utilization",
         operationId="Get_usage_nodes_current",

@@ -16,26 +16,26 @@
 
 """Integrate raw node exporter samples with historical node identity."""
 
-from collections import defaultdict
+import collections
 from decimal import Decimal
 
-from exordos_usage.user_api.dm.usage import Segments, same_sample, sample_value
+from exordos_usage.user_api.dm import usage
 
 
 def points(rows):
     result = {}
     for row in rows:
-        for timestamp, value in zip(row["timestamps"], row["values"]):
-            timestamp, value = int(timestamp), sample_value(value)
+        for timestamp, value in zip(row["timestamps"], row["values"], strict=False):
+            timestamp, value = int(timestamp), usage.sample_value(value)
             if timestamp in result:
                 previous = result[timestamp]
                 # A label transition can export a stale marker and a live sample
                 # at the same instant. Keep the observation, independent of order.
                 if value.is_nan() and previous.is_finite():
                     continue
-                if not (previous.is_nan() and value.is_finite()) and not same_sample(
-                    previous, value
-                ):
+                if not (
+                    previous.is_nan() and value.is_finite()
+                ) and not usage.same_sample(previous, value):
                     raise ValueError("Conflicting node exporter samples")
             result[timestamp] = value
     return result
@@ -43,13 +43,13 @@ def points(rows):
 
 def pairs(values, max_gap_ms):
     ordered = sorted(values)
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(ordered, ordered[1:], strict=False):
         if right - left <= max_gap_ms:
             yield left, right
 
 
 def actual_samples(identities, rows, max_gap_ms):
-    identity_rows = defaultdict(list)
+    identity_rows = collections.defaultdict(list)
     for row in identities:
         identity_rows[(row["metric"]["node_uuid"], row["metric"]["hostname"])].append(
             row
@@ -60,16 +60,19 @@ def actual_samples(identities, rows, max_gap_ms):
         for left, right in pairs(values, max_gap_ms):
             if values[left] == values[right] == 1:
                 ownership.append((node, host, left, right))
-    tracks = defaultdict(list)
+    tracks = collections.defaultdict(list)
     for node, host, left, right in ownership:
         tracks[("node", node)].append((left, right))
         tracks[("host", host)].append((left, right))
     for segments in tracks.values():
         ordered = sorted(segments)
-        if any(left[1] > right[0] for left, right in zip(ordered, ordered[1:])):
+        if any(
+            left[1] > right[0]
+            for left, right in zip(ordered, ordered[1:], strict=False)
+        ):
             raise ValueError("Ambiguous historical node exporter identity")
 
-    series, labels = defaultdict(list), {}
+    series, labels = collections.defaultdict(list), {}
     hosts = {host for _, host in identity_rows}
     for row in rows:
         label = row["metric"]
@@ -90,7 +93,7 @@ def actual_samples(identities, rows, max_gap_ms):
         labels[key] = label
         series[key].append(row)
     series = {key: points(chunks) for key, chunks in series.items()}
-    measured = defaultdict(list)
+    measured = collections.defaultdict(list)
     for host in hosts:
         cores = [
             values
@@ -115,7 +118,7 @@ def actual_samples(identities, rows, max_gap_ms):
                     and core[left] >= 0
                     and delta.is_finite()
                     and 0 <= delta <= duration
-                    for core, delta in zip(cores, deltas)
+                    for core, delta in zip(cores, deltas, strict=False)
                 ):
                     # Counter reset, invalid data or CPU topology change: no estimate.
                     continue
@@ -137,11 +140,11 @@ def actual_samples(identities, rows, max_gap_ms):
             measured[(host, "ram_used")].append(
                 (left, right, total[left] - available[left])
             )
-    result = defaultdict(list)
+    result = collections.defaultdict(list)
     for node, host, start, end in ownership:
         for metric in ("cpu_used", "ram_used"):
             for left, right, value in measured[(host, metric)]:
                 left, right = max(start, left), min(end, right)
                 if left < right:
                     result[(node, metric)].append((left, right, value))
-    return {key: Segments(values) for key, values in result.items()}
+    return {key: usage.Segments(values) for key, values in result.items()}

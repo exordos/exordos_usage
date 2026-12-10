@@ -16,21 +16,23 @@
 
 
 import time
-from unittest.mock import Mock, patch
-from uuid import uuid4
+import uuid
+from unittest import mock
 
 import jwt
+import webob
 from gcl_iam import drivers
-from webob import Request
 
-from exordos_usage.user_api.api.app import build_wsgi_application
+from exordos_usage.user_api.api import app as api_app
 
 
 def test_wsgi_rejects_anonymous_usage_and_serves_health(dsn):
-    app = build_wsgi_application(Mock())
-    assert Request.blank("/health/").get_response(app).status_int == 200
-    with patch("exordos_usage.user_api.api.controllers.reports.read_report") as read:
-        assert Request.blank("/v1/usage/summary/?start=bad").get_response(
+    app = api_app.build_wsgi_application(mock.Mock())
+    assert webob.Request.blank("/health/").get_response(app).status_int == 200
+    with mock.patch(
+        "exordos_usage.user_api.api.controllers.reports.read_report"
+    ) as read:
+        assert webob.Request.blank("/v1/usage/summary/?start=bad").get_response(
             app
         ).status_int in (
             401,
@@ -40,8 +42,8 @@ def test_wsgi_rejects_anonymous_usage_and_serves_health(dsn):
 
 
 def test_usage_catalog_lists_report_endpoints(dsn):
-    app, token = authenticated_app(uuid4())
-    response = Request.blank(
+    app, token = authenticated_app(uuid.uuid4())
+    response = webob.Request.blank(
         "/v1/usage/", headers={"Authorization": "Bearer " + token}
     ).get_response(app)
     assert response.status_int == 200
@@ -64,12 +66,12 @@ def authenticated_app(project, scenario="own"):
     token = jwt.encode(
         {
             "aud": "usage-test",
-            "sub": str(uuid4()),
-            "jti": str(uuid4()),
+            "sub": str(uuid.uuid4()),
+            "jti": str(uuid.uuid4()),
             "iat": int(time.time()) - 120,
             "exp": int(time.time()) + (-60 if scenario == "expired" else 60),
         },
         key,
         algorithm="HS256",
     )
-    return build_wsgi_application(driver), token
+    return api_app.build_wsgi_application(driver), token

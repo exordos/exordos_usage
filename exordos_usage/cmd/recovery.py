@@ -20,13 +20,13 @@ from restalchemy.common import log as infra_log
 from restalchemy.storage.sql import engines
 
 from exordos_usage.common import config
-from exordos_usage.services.recovery import RecoveryWorker
+from exordos_usage.services import recovery
 
 
 def main():
     conf = config.parse(sys.argv[1:])
     infra_log.configure()
-    worker = RecoveryWorker(conf)
+    worker = recovery.RecoveryWorker(conf)
     worker.add_setup(lambda: engines.engine_factory.configure_postgresql_factory(conf))
     worker.start()
     if worker.failed:

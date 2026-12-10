@@ -14,45 +14,47 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from datetime import datetime, timezone
-from unittest.mock import Mock, patch
-from uuid import uuid4
+import datetime
+import uuid
+from unittest import mock
 
 import pytest
 import requests
+import webob
 from restalchemy.common import contexts
-from webob import Request
 
-from exordos_usage.tests.functional.test_api import authenticated_app
-from exordos_usage.user_api.dm.models import UsageBinding
+from exordos_usage.tests.functional import test_api
+from exordos_usage.user_api.dm import models
 
 
 def binding(project, realm, closed=False):
     with contexts.Context().session_manager() as conn:
-        value = UsageBinding(
-            resource_uuid=uuid4(),
+        value = models.UsageBinding(
+            resource_uuid=uuid.uuid4(),
             realm_uuid=realm,
             project_id=project,
-            valid_from=datetime(2026, 10, 1, tzinfo=timezone.utc),
-            valid_until=datetime(2026, 10, 2, tzinfo=timezone.utc) if closed else None,
+            valid_from=datetime.datetime(2026, 10, 1, tzinfo=datetime.timezone.utc),
+            valid_until=datetime.datetime(2026, 10, 2, tzinfo=datetime.timezone.utc)
+            if closed
+            else None,
         )
         value.insert(session=conn)
         return {"project_id": project, "resource_uuid": value.resource_uuid}
 
 
 def request(app, token, realm, extra=""):
-    return Request.blank(
+    return webob.Request.blank(
         f"/v1/usage/current/?realm_uuid={realm}{extra}",
         headers={"Authorization": "Bearer " + token},
     ).get_response(app)
 
 
 def test_current_scopes_binding_and_returns_live_data(dsn):
-    project, realm = uuid4(), uuid4()
+    project, realm = uuid.uuid4(), uuid.uuid4()
     ownership = binding(project, realm)
-    app, token = authenticated_app(project)
+    app, token = test_api.authenticated_app(project)
     result = {
-        "observed_at": datetime.now(timezone.utc),
+        "observed_at": datetime.datetime.now(datetime.timezone.utc),
         "status": "available",
         "cpu": {"total_cores": 4, "used_cores": 1.68, "utilization_percent": 42},
         "memory": {"total_bytes": 100, "used_bytes": 70, "utilization_percent": 70},
@@ -65,11 +67,11 @@ def test_current_scopes_binding_and_returns_live_data(dsn):
         },
     }
     with (
-        patch("exordos_usage.user_api.api.controllers.cfg", Mock()),
-        patch(
+        mock.patch("exordos_usage.user_api.api.controllers.cfg", mock.Mock()),
+        mock.patch(
             "exordos_usage.user_api.api.controllers.Ecosystem.from_config"
         ) as ecosystem,
-        patch("exordos_usage.user_api.api.controllers.Victoria") as victoria,
+        mock.patch("exordos_usage.user_api.api.controllers.Victoria") as victoria,
     ):
         ecosystem.return_value.realm.return_value = ownership
         victoria.return_value.current.return_value = result
@@ -92,15 +94,15 @@ def test_current_scopes_binding_and_returns_live_data(dsn):
 def test_unauthorized_or_inactive_binding_never_queries_metrics(
     dsn, scenario, expected
 ):
-    project, realm = uuid4(), uuid4()
+    project, realm = uuid.uuid4(), uuid.uuid4()
     if scenario != "unknown":
         binding(
-            uuid4() if scenario == "other_project" else project,
+            uuid.uuid4() if scenario == "other_project" else project,
             realm,
             scenario == "closed",
         )
-    app, token = authenticated_app(project, scenario)
-    with patch("exordos_usage.user_api.api.controllers.Victoria") as victoria:
+    app, token = test_api.authenticated_app(project, scenario)
+    with mock.patch("exordos_usage.user_api.api.controllers.Victoria") as victoria:
         assert request(app, token, realm).status_int == expected
         victoria.assert_not_called()
 
@@ -110,28 +112,28 @@ def test_unauthorized_or_inactive_binding_never_queries_metrics(
     [
         "",
         "realm_uuid=bad",
-        f"realm_uuid={uuid4()}&extra=1",
-        f"realm_uuid={uuid4()}&realm_uuid={uuid4()}",
+        f"realm_uuid={uuid.uuid4()}&extra=1",
+        f"realm_uuid={uuid.uuid4()}&realm_uuid={uuid.uuid4()}",
     ],
 )
 def test_invalid_current_query(dsn, query):
-    app, token = authenticated_app(uuid4())
-    response = Request.blank(
+    app, token = test_api.authenticated_app(uuid.uuid4())
+    response = webob.Request.blank(
         "/v1/usage/current/?" + query, headers={"Authorization": "Bearer " + token}
     ).get_response(app)
     assert response.status_int == 400
 
 
 def test_victoria_failure_returns_503_without_private_details(dsn):
-    project, realm = uuid4(), uuid4()
+    project, realm = uuid.uuid4(), uuid.uuid4()
     ownership = binding(project, realm)
-    app, token = authenticated_app(project)
+    app, token = test_api.authenticated_app(project)
     with (
-        patch("exordos_usage.user_api.api.controllers.cfg", Mock()),
-        patch(
+        mock.patch("exordos_usage.user_api.api.controllers.cfg", mock.Mock()),
+        mock.patch(
             "exordos_usage.user_api.api.controllers.Ecosystem.from_config"
         ) as ecosystem,
-        patch("exordos_usage.user_api.api.controllers.Victoria") as victoria,
+        mock.patch("exordos_usage.user_api.api.controllers.Victoria") as victoria,
     ):
         ecosystem.return_value.realm.return_value = ownership
         victoria.return_value.current.side_effect = RuntimeError(
@@ -147,20 +149,20 @@ def test_victoria_failure_returns_503_without_private_details(dsn):
     [("transfer", 404), ("new_node", 404), ("deleted", 404), ("outage", 503)],
 )
 def test_stale_active_binding_cannot_authorize_live_metrics(dsn, scenario, expected):
-    project, realm = uuid4(), uuid4()
+    project, realm = uuid.uuid4(), uuid.uuid4()
     ownership = binding(project, realm)
-    app, token = authenticated_app(project)
+    app, token = test_api.authenticated_app(project)
     with (
-        patch(
+        mock.patch(
             "exordos_usage.user_api.api.controllers.Ecosystem.from_config"
         ) as ecosystem,
-        patch("exordos_usage.user_api.api.controllers.Victoria") as victoria,
+        mock.patch("exordos_usage.user_api.api.controllers.Victoria") as victoria,
     ):
         current = dict(ownership)
         if scenario == "transfer":
-            current["project_id"] = uuid4()
+            current["project_id"] = uuid.uuid4()
         if scenario == "new_node":
-            current["resource_uuid"] = uuid4()
+            current["resource_uuid"] = uuid.uuid4()
         ecosystem.return_value.realm.return_value = (
             None if scenario == "deleted" else current
         )
