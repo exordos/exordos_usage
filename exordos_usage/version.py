@@ -15,6 +15,6 @@
 #    under the License.
 
 
-from importlib.metadata import version
+from importlib import metadata
 
-version_info = version("exordos_usage")
+version_info = metadata.version("exordos_usage")

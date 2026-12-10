@@ -17,7 +17,7 @@
 """Write the OpenAPI artifact published by the usage element."""
 
 import argparse
-from pathlib import Path
+import pathlib
 
 import yaml
 
@@ -28,7 +28,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-o", "--output-dir", default="docs/openapi")
     args = parser.parse_args()
-    output = Path(args.output_dir)
+    output = pathlib.Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
     specification = openapi.build()
     path = output / "openapi_user.yaml"

@@ -16,19 +16,19 @@
 
 """Read-only adapters for ecosystem attribution and VictoriaMetrics export."""
 
+import datetime
 import json
 import math
 import re
-from datetime import datetime, timezone
+import uuid
 from decimal import Decimal
-from uuid import UUID
 
 import requests
-from gcl_sdk.clients.http.base import CoreIamAuthenticator
+from gcl_sdk.clients.http import base
 from oslo_config import cfg
 
-from exordos_usage.common.actual import actual_samples
-from exordos_usage.user_api.dm.usage import ALLOCATION_METRICS, sample_value
+from exordos_usage.common import actual
+from exordos_usage.user_api.dm import usage
 
 
 class Core:
@@ -56,7 +56,7 @@ class Core:
         if response.status_code != 200:
             raise ValueError("Core resource lookup failed")
         body = response.json()
-        if UUID(body["uuid"]) != resource_uuid:
+        if uuid.UUID(body["uuid"]) != resource_uuid:
             raise ValueError("Core returned a different resource")
         return 200, body
 
@@ -71,7 +71,7 @@ class Ecosystem:
         settings = cfg.CONF.ecosystem
         return cls(
             settings.endpoint,
-            CoreIamAuthenticator(
+            base.CoreIamAuthenticator(
                 base_url=settings.core_endpoint.rstrip("/"),
                 username=settings.username,
                 password=settings.password,
@@ -101,7 +101,7 @@ class Ecosystem:
 
     def realm(self, realm_uuid):
         """Read authoritative ownership for a live metrics request; never cache."""
-        realm_uuid = UUID(str(realm_uuid))
+        realm_uuid = uuid.UUID(str(realm_uuid))
         try:
             response = self._get(f"/v1/realms/{realm_uuid}")
         except requests.HTTPError as exc:
@@ -109,7 +109,7 @@ class Ecosystem:
                 return None
             raise
         item = response.json()
-        if not isinstance(item, dict) or UUID(item["uuid"]) != realm_uuid:
+        if not isinstance(item, dict) or uuid.UUID(item["uuid"]) != realm_uuid:
             raise ValueError("Unexpected realm response")
         if (
             item["kind"] != "MANAGED"
@@ -118,8 +118,8 @@ class Ecosystem:
         ):
             return None
         return {
-            "resource_uuid": UUID(item["node_uuid"]),
-            "project_id": UUID(item["project_id"]),
+            "resource_uuid": uuid.UUID(item["node_uuid"]),
+            "project_id": uuid.UUID(item["project_id"]),
         }
 
     def bindings(self) -> tuple:
@@ -136,12 +136,12 @@ class Ecosystem:
                 if item["node_uuid"] is None:
                     continue
                 binding = {
-                    "realm_uuid": str(UUID(item["uuid"])),
-                    "resource_uuid": str(UUID(item["node_uuid"])),
-                    "project_id": str(UUID(item["project_id"]))
+                    "realm_uuid": str(uuid.UUID(item["uuid"])),
+                    "resource_uuid": str(uuid.UUID(item["node_uuid"])),
+                    "project_id": str(uuid.UUID(item["project_id"]))
                     if item["project_id"]
                     else None,
-                    "source_realm_uuid": str(UUID(item["host_realm"]))
+                    "source_realm_uuid": str(uuid.UUID(item["host_realm"]))
                     if item.get("host_realm")
                     else None,
                 }
@@ -152,12 +152,12 @@ class Ecosystem:
             marker = response.headers.get("X-Pagination-Marker")
             if not marker:
                 break
-            marker = str(UUID(marker))
+            marker = str(uuid.UUID(marker))
             if marker in markers:
                 raise ValueError("Repeated pagination marker")
             markers.add(marker)
             params["page_marker"] = marker
-        return datetime.now(timezone.utc), bindings
+        return datetime.datetime.now(datetime.timezone.utc), bindings
 
 
 class Victoria:
@@ -191,12 +191,12 @@ class Victoria:
     def samples(
         self, start_ms: int, end_ms: int, resource_uuids, max_gap_ms=45000
     ) -> dict:
-        nodes = {str(UUID(str(node))) for node in resource_uuids}
+        nodes = {str(uuid.UUID(str(node))) for node in resource_uuids}
         if not nodes:
             return {}
         selector = (
             '{__name__=~"'
-            + "|".join([*ALLOCATION_METRICS, "exordos_compute_node_info"])
+            + "|".join([*usage.ALLOCATION_METRICS, "exordos_compute_node_info"])
             + '",node_uuid=~'
             + json.dumps("|".join(sorted(nodes)))
             + "}"
@@ -205,17 +205,17 @@ class Victoria:
         for row in self.export(selector, start_ms, end_ms):
             labels = row["metric"]
             metric = labels["__name__"]
-            if metric not in {*ALLOCATION_METRICS, "exordos_compute_node_info"}:
+            if metric not in {*usage.ALLOCATION_METRICS, "exordos_compute_node_info"}:
                 raise ValueError("Unexpected metric in export")
-            node = str(UUID(labels["node_uuid"]))
+            node = str(uuid.UUID(labels["node_uuid"]))
             if node not in nodes:
                 raise ValueError("Unexpected node in export")
             if metric == "exordos_compute_node_info":
                 identities.append(row)
             else:
                 result.setdefault((node, metric), []).extend(
-                    (int(t), sample_value(v))
-                    for t, v in zip(row["timestamps"], row["values"])
+                    (int(t), usage.sample_value(v))
+                    for t, v in zip(row["timestamps"], row["values"], strict=False)
                 )
         hosts = {row["metric"]["hostname"] for row in identities}
         if hosts:
@@ -229,10 +229,10 @@ class Victoria:
                 'job="node_exporter",instance=~' + instance + "}",
             ]
             rows = self.export(selector, start_ms, end_ms)
-            result.update(actual_samples(identities, rows, max_gap_ms))
+            result.update(actual.actual_samples(identities, rows, max_gap_ms))
         return result
 
-    def query(self, expression: str, now: datetime) -> list:
+    def query(self, expression: str, now: datetime.datetime) -> list:
         response = requests.get(
             self.endpoint + "/api/v1/query",
             params={"query": expression, "time": now.timestamp()},
@@ -245,7 +245,7 @@ class Victoria:
             raise ValueError("Invalid VictoriaMetrics query response")
         return body["data"]["result"]
 
-    def current(self, resource_uuid, now: datetime) -> dict:
+    def current(self, resource_uuid, now: datetime.datetime) -> dict:
         # Instant queries may return old samples within the lookback window.
         def fresh(selector):
             return f"({selector}) and (time() - timestamp({selector}) <= 120)"

@@ -14,24 +14,24 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
-from unittest.mock import Mock
+import types
+from unittest import mock
 
-from exordos_usage.services.gservice import Worker
+from exordos_usage.services import gservice
 
 
 def worker():
-    return Worker(
-        SimpleNamespace(
-            worker=SimpleNamespace(poll_seconds=60),
-            ecosystem=SimpleNamespace(
+    return gservice.Worker(
+        types.SimpleNamespace(
+            worker=types.SimpleNamespace(poll_seconds=60),
+            ecosystem=types.SimpleNamespace(
                 host_realm=None,
                 endpoint="http://eco",
                 core_endpoint="http://core",
                 username="usage",
                 password="test",
             ),
-            victoria=SimpleNamespace(
+            victoria=types.SimpleNamespace(
                 endpoint="http://victoria",
                 username="usage",
                 password="test",
@@ -42,7 +42,9 @@ def worker():
 
 def test_failed_iteration_allows_next_collection(caplog):
     service = worker()
-    service.tick = Mock(side_effect=[RuntimeError("collection failure details"), None])
+    service.tick = mock.Mock(
+        side_effect=[RuntimeError("collection failure details"), None]
+    )
     service._loop_iteration()
     service._loop_iteration()
     assert service.tick.call_count == 2
@@ -54,7 +56,7 @@ def test_failed_iteration_allows_next_collection(caplog):
 def test_service_start_runs_collection_and_stops():
     service = worker()
     service.should_subscribe_signals = False
-    service.tick = Mock(side_effect=service.stop)
+    service.tick = mock.Mock(side_effect=service.stop)
     service.start()
     service.tick.assert_called_once_with()
     assert service._stop_event.is_set()

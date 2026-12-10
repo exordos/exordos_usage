@@ -14,17 +14,16 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import datetime
 import logging
-from datetime import datetime, timedelta, timezone
-from uuid import UUID
+import uuid
 
 from gcl_looper.services import basic
-from gcl_sdk.clients.http.base import CoreIamAuthenticator
+from gcl_sdk.clients.http import base
 from restalchemy.common import contexts
 
-from exordos_usage.common.clients import Ecosystem, Victoria
-from exordos_usage.user_api.dm.models import Store
-from exordos_usage.user_api.dm.usage import milliseconds
+from exordos_usage.common import clients
+from exordos_usage.user_api.dm import models, usage
 
 LOG = logging.getLogger(__name__)
 
@@ -34,17 +33,19 @@ class Worker(basic.BasicService):
         super().__init__(iter_min_period=conf.worker.poll_seconds)
         self.conf = conf
         self.host_realm = (
-            str(UUID(conf.ecosystem.host_realm)) if conf.ecosystem.host_realm else None
+            str(uuid.UUID(conf.ecosystem.host_realm))
+            if conf.ecosystem.host_realm
+            else None
         )
-        self.ecosystem = Ecosystem(
+        self.ecosystem = clients.Ecosystem(
             conf.ecosystem.endpoint,
-            CoreIamAuthenticator(
+            base.CoreIamAuthenticator(
                 base_url=conf.ecosystem.core_endpoint.rstrip("/"),
                 username=conf.ecosystem.username,
                 password=conf.ecosystem.password,
             ),
         )
-        self.victoria = Victoria(
+        self.victoria = clients.Victoria(
             conf.victoria.endpoint,
             conf.victoria.username,
             conf.victoria.password,
@@ -59,24 +60,24 @@ class Worker(basic.BasicService):
     def tick(self, now=None) -> None:
         settings = self.conf.worker
         observed, bindings = self.ecosystem.bindings()
-        now = now or datetime.now(timezone.utc)
-        if observed > now + timedelta(seconds=30) or observed < now - timedelta(
-            seconds=120
-        ):
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        if observed > now + datetime.timedelta(
+            seconds=30
+        ) or observed < now - datetime.timedelta(seconds=120):
             raise ValueError("Stale or future ownership observation")
         bindings = [b for b in bindings if b["source_realm_uuid"] == self.host_realm]
         with contexts.Context().session_manager() as conn:
-            store = Store(conn, settings.window_seconds)
+            store = models.Store(conn, settings.window_seconds)
             if not store.lock():
                 return
             store.observe(
                 observed, bindings, max_observation_gap=settings.poll_seconds * 2
             )
-        deadline = now - timedelta(seconds=settings.delay_seconds)
+        deadline = now - datetime.timedelta(seconds=settings.delay_seconds)
         # Bound work per tick so a long backlog does not prevent fresh observations.
         for _ in range(12):
             with contexts.Context().session_manager() as conn:
-                store = Store(conn, settings.window_seconds)
+                store = models.Store(conn, settings.window_seconds)
                 if not store.lock():
                     return
                 start = store.next_window()
@@ -88,8 +89,8 @@ class Worker(basic.BasicService):
     def _collect(self, store, start, end) -> None:
         margin = self.conf.worker.gap_seconds * 1000
         samples = self.victoria.samples(
-            milliseconds(start) - margin,
-            milliseconds(end) + margin,
+            usage.milliseconds(start) - margin,
+            usage.milliseconds(end) + margin,
             {
                 binding.resource_uuid
                 for binding in store.bindings_for_window(start, end)

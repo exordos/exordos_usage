@@ -16,9 +16,9 @@
 
 """Resource consumption from measured samples, without filling gaps."""
 
+import dataclasses
+import datetime
 import enum
-from dataclasses import dataclass
-from datetime import datetime, timezone
 from decimal import Decimal
 
 
@@ -39,7 +39,7 @@ METRICS = ALLOCATION_METRICS | {
 CALCULATION_VERSION = 1
 
 
-@dataclass
+@dataclasses.dataclass
 class Segments:
     """Measured rates with explicit bounds; never fill gaps between segments."""
 
@@ -69,21 +69,21 @@ def same_sample(left, right):
     return (left.is_nan() and right.is_nan()) or left == right
 
 
-def utc(value: str) -> datetime:
-    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+def utc(value: str) -> datetime.datetime:
+    result = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
     if result.utcoffset() is None:
         raise ValueError("A timezone is required")
-    return result.astimezone(timezone.utc)
+    return result.astimezone(datetime.timezone.utc)
 
 
-def milliseconds(value: datetime) -> int:
+def milliseconds(value: datetime.datetime) -> int:
     if value.utcoffset() is None:
         raise ValueError("A timezone is required")
-    delta = value - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    delta = value - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
     return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class Integral:
     quantity: Decimal
     covered_ms: int
@@ -117,7 +117,7 @@ def integrate(
         unique[timestamp] = value
     points = sorted(unique.items())
     quantity, covered = Decimal(0), 0
-    for (left, value), (right, next_value) in zip(points, points[1:]):
+    for (left, value), (right, next_value) in zip(points, points[1:], strict=False):
         if (
             right - left > max_gap_ms
             or not value.is_finite()

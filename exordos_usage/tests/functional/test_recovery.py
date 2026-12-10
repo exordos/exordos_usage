@@ -14,49 +14,49 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from datetime import timedelta
+import datetime
+import types
+import uuid
 from decimal import Decimal
-from types import SimpleNamespace
-from unittest.mock import Mock
-from uuid import UUID, uuid4
+from unittest import mock
 
 import pytest
 import requests
 from restalchemy.common import contexts
 
-from exordos_usage.services.recovery import RecoveryWorker
-from exordos_usage.user_api.dm.models import Store, UsageInterval
-from exordos_usage.user_api.dm.usage import METRICS, milliseconds, utc
+from exordos_usage.services import recovery as services_recovery
+from exordos_usage.user_api.dm import models, usage
+from exordos_usage.user_api.dm.usage import METRICS
 
-START = utc("2026-10-20T00:00:00Z")
-WINDOW = timedelta(seconds=300)
+START = usage.utc("2026-10-20T00:00:00Z")
+WINDOW = datetime.timedelta(seconds=300)
 
 
 def worker():
-    conf = SimpleNamespace(
-        worker=SimpleNamespace(window_seconds=300, gap_seconds=45),
-        recovery=SimpleNamespace(lookback_days=7),
-        victoria=SimpleNamespace(
+    conf = types.SimpleNamespace(
+        worker=types.SimpleNamespace(window_seconds=300, gap_seconds=45),
+        recovery=types.SimpleNamespace(lookback_days=7),
+        victoria=types.SimpleNamespace(
             endpoint="http://vm", username="reader", password="secret"
         ),
     )
-    result = RecoveryWorker(conf)
-    result.victoria = Mock()
+    result = services_recovery.RecoveryWorker(conf)
+    result.victoria = mock.Mock()
     return result
 
 
 def binding():
     return {
-        "resource_uuid": str(uuid4()),
-        "realm_uuid": str(uuid4()),
-        "project_id": str(uuid4()),
+        "resource_uuid": str(uuid.uuid4()),
+        "realm_uuid": str(uuid.uuid4()),
+        "project_id": str(uuid.uuid4()),
     }
 
 
 def samples(b, start, value=4):
     return {
         (b["resource_uuid"], raw): [
-            (milliseconds(start) + second * 1000, Decimal(value))
+            (usage.milliseconds(start) + second * 1000, Decimal(value))
             for second in range(0, 301, 15)
         ]
         for raw in METRICS
@@ -65,7 +65,7 @@ def samples(b, start, value=4):
 
 def prepare(b, windows=1):
     with contexts.Context().session_manager() as conn:
-        store = Store(conn, 300)
+        store = models.Store(conn, 300)
         store.observe(START, [b])
         store.observe(START + WINDOW * windows, [b], max_observation_gap=864000)
         for index in range(windows):
@@ -86,16 +86,16 @@ def test_recovers_old_missing_metrics_and_entire_windows_without_duplicates(dsn)
         samples(b, START),
         samples(b, START + WINDOW),
     ]
-    result = recovery.run_once(now=START + timedelta(days=2))
+    result = recovery.run_once(now=START + datetime.timedelta(days=2))
     assert result == {"repaired": 2, "incomplete": 0, "failed": 0, "skipped": 0}
     with contexts.Context().session_manager() as conn:
-        rows = UsageInterval.objects.get_all(session=conn)
+        rows = models.UsageInterval.objects.get_all(session=conn)
         assert len(rows) == 10 and all(
             row.complete and row.quantity == 1200 for row in rows
         )
-        assert Store(conn, 300).next_window() == START + WINDOW * 2
+        assert models.Store(conn, 300).next_window() == START + WINDOW * 2
     recovery.victoria.samples.reset_mock()
-    assert recovery.run_once(now=START + timedelta(days=2))["repaired"] == 0
+    assert recovery.run_once(now=START + datetime.timedelta(days=2))["repaired"] == 0
     recovery.victoria.samples.assert_not_called()
 
 
@@ -103,7 +103,7 @@ def test_repair_preserves_complete_values_even_when_source_changes(dsn):
     b = binding()
     prepare(b)
     with contexts.Context().session_manager() as conn:
-        store = Store(conn, 300)
+        store = models.Store(conn, 300)
         cpu = {
             key: points
             for key, points in samples(b, START).items()
@@ -114,7 +114,7 @@ def test_repair_preserves_complete_values_even_when_source_changes(dsn):
     recovery.victoria.samples.return_value = samples(b, START, value=8)
     assert recovery.run_once(now=START + WINDOW)["repaired"] == 1
     with contexts.Context().session_manager() as conn:
-        rows = UsageInterval.objects.get_all(session=conn)
+        rows = models.UsageInterval.objects.get_all(session=conn)
         assert (
             next(row.quantity for row in rows if row.metric == "cpu_allocated") == 1200
         )
@@ -135,8 +135,10 @@ def test_failed_window_rolls_back_and_does_not_block_later_windows(dsn):
     assert result["failed"] == result["repaired"] == 1
     assert recovery.failed
     with contexts.Context().session_manager() as conn:
-        assert Store(conn, 300).recovery_windows(START, START + WINDOW * 2) == [START]
-        assert Store(conn, 300).next_window() == START + WINDOW * 2
+        assert models.Store(conn, 300).recovery_windows(START, START + WINDOW * 2) == [
+            START
+        ]
+        assert models.Store(conn, 300).next_window() == START + WINDOW * 2
 
 
 def test_missing_source_remains_incomplete_and_only_tried_once_per_run(dsn):
@@ -154,10 +156,10 @@ def test_recovery_does_not_extend_beyond_checkpoint_or_lookback(dsn):
     b = binding()
     prepare(b)
     recovery = worker()
-    assert recovery.run_once(now=START + timedelta(days=8))["repaired"] == 0
+    assert recovery.run_once(now=START + datetime.timedelta(days=8))["repaired"] == 0
     recovery.victoria.samples.assert_not_called()
     with contexts.Context().session_manager() as conn:
-        store = Store(conn, 300)
+        store = models.Store(conn, 300)
         assert store.recovery_windows(START, START + WINDOW * 3) == [START]
         with pytest.raises(ValueError, match="checkpoint"):
             store.save_window(
@@ -169,18 +171,22 @@ def test_recovery_uses_deleted_realms_historical_binding(dsn):
     b = binding()
     prepare(b)
     with contexts.Context().session_manager() as conn:
-        Store(conn, 300).observe(START + WINDOW + timedelta(seconds=60), [])
+        models.Store(conn, 300).observe(
+            START + WINDOW + datetime.timedelta(seconds=60), []
+        )
     recovery = worker()
     recovery.victoria.samples.return_value = samples(b, START)
     assert recovery.run_once(now=START + WINDOW * 2)["repaired"] == 1
-    assert recovery.victoria.samples.call_args.args[2] == {UUID(b["resource_uuid"])}
+    assert recovery.victoria.samples.call_args.args[2] == {
+        uuid.UUID(b["resource_uuid"])
+    }
 
 
 def test_recovery_does_not_invent_ownership_across_collector_outage(dsn):
     b = binding()
     with contexts.Context().session_manager() as conn:
-        store = Store(conn, 300)
-        store.observe(START + timedelta(seconds=30), [b])
+        store = models.Store(conn, 300)
+        store.observe(START + datetime.timedelta(seconds=30), [b])
         store.observe(START + WINDOW * 2, [b])
         store.save_window(START + WINDOW, START + WINDOW * 2, {}, 45000)
         assert store.recovery_windows(START, START + WINDOW * 2) == []
@@ -193,7 +199,7 @@ def test_fetch_does_not_hold_collector_lock(dsn):
 
     def fetch(*args, **kwargs):
         with contexts.Context().session_manager() as conn:
-            assert Store(conn, 300).lock()
+            assert models.Store(conn, 300).lock()
         return samples(b, START)
 
     recovery.victoria.samples.side_effect = fetch
@@ -207,7 +213,7 @@ def test_rechecks_completed_window_before_saving(dsn):
 
     def fetch(*args, **kwargs):
         with contexts.Context().session_manager() as conn:
-            Store(conn, 300).save_window(
+            models.Store(conn, 300).save_window(
                 START, START + WINDOW, samples(b, START), 45000
             )
         return {}
@@ -215,4 +221,6 @@ def test_rechecks_completed_window_before_saving(dsn):
     recovery.victoria.samples.side_effect = fetch
     assert recovery.run_once(now=START + WINDOW)["skipped"] == 1
     with contexts.Context().session_manager() as conn:
-        assert all(row.complete for row in UsageInterval.objects.get_all(session=conn))
+        assert all(
+            row.complete for row in models.UsageInterval.objects.get_all(session=conn)
+        )

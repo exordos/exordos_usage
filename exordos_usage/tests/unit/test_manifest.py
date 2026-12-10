@@ -14,16 +14,16 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from pathlib import Path
+import pathlib
 
+import jinja2
 import yaml
-from jinja2 import Environment, StrictUndefined
 
-ROOT = Path(__file__).parents[3]
+ROOT = pathlib.Path(__file__).parents[3]
 
 
 def manifest():
-    template = Environment(undefined=StrictUndefined).from_string(
+    template = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(
         (ROOT / "exordos/manifests/usage.yaml.j2").read_text()
     )
     return yaml.safe_load(

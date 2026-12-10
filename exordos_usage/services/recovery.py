@@ -14,15 +14,14 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import datetime
 import logging
-from datetime import datetime, timedelta, timezone
 
 from gcl_looper.services import basic
 from restalchemy.common import contexts
 
-from exordos_usage.common.clients import Victoria
-from exordos_usage.user_api.dm.models import Store
-from exordos_usage.user_api.dm.usage import milliseconds
+from exordos_usage.common import clients
+from exordos_usage.user_api.dm import models, usage
 
 LOG = logging.getLogger(__name__)
 
@@ -34,7 +33,7 @@ class RecoveryWorker(basic.BasicService):
         super().__init__()
         self.conf = conf
         self.failed = False
-        self.victoria = Victoria(
+        self.victoria = clients.Victoria(
             conf.victoria.endpoint, conf.victoria.username, conf.victoria.password
         )
 
@@ -48,32 +47,35 @@ class RecoveryWorker(basic.BasicService):
             self.stop()
 
     def run_once(self, now=None):
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.datetime.now(datetime.timezone.utc)
         seconds = self.conf.worker.window_seconds
-        end = datetime.fromtimestamp(
-            milliseconds(now) // (seconds * 1000) * seconds, tz=timezone.utc
+        end = datetime.datetime.fromtimestamp(
+            usage.milliseconds(now) // (seconds * 1000) * seconds,
+            tz=datetime.timezone.utc,
         )
-        start = end - timedelta(days=self.conf.recovery.lookback_days)
+        start = end - datetime.timedelta(days=self.conf.recovery.lookback_days)
         with contexts.Context().session_manager() as conn:
-            pending = Store(conn, seconds).recovery_windows(start, end)
+            pending = models.Store(conn, seconds).recovery_windows(start, end)
         summary = {"repaired": 0, "incomplete": 0, "failed": 0, "skipped": 0}
         margin = self.conf.worker.gap_seconds * 1000
         for start in pending:
             if self._stop_event.is_set():
                 self.failed = True
                 break
-            end = start + timedelta(seconds=seconds)
+            end = start + datetime.timedelta(seconds=seconds)
             try:
                 with contexts.Context().session_manager() as conn:
-                    bindings = Store(conn, seconds).bindings_for_window(start, end)
+                    bindings = models.Store(conn, seconds).bindings_for_window(
+                        start, end
+                    )
                 samples = self.victoria.samples(
-                    milliseconds(start) - margin,
-                    milliseconds(end) + margin,
+                    usage.milliseconds(start) - margin,
+                    usage.milliseconds(end) + margin,
                     {binding.resource_uuid for binding in bindings},
                     max_gap_ms=margin,
                 )
                 with contexts.Context().session_manager() as conn:
-                    store = Store(conn, seconds)
+                    store = models.Store(conn, seconds)
                     store.lock(wait=True)
                     # The collector or another recovery process may have finished it.
                     if not store.recovery_windows(start, end):

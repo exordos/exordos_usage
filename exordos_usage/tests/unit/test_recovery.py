@@ -14,19 +14,19 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock
+import pathlib
+import types
+from unittest import mock
 
-from exordos_usage.services.recovery import RecoveryWorker
+from exordos_usage.services import recovery
 
-ROOT = Path(__file__).parents[3]
+ROOT = pathlib.Path(__file__).parents[3]
 
 
 def worker():
-    return RecoveryWorker(
-        SimpleNamespace(
-            victoria=SimpleNamespace(
+    return recovery.RecoveryWorker(
+        types.SimpleNamespace(
+            victoria=types.SimpleNamespace(
                 endpoint="http://vm", username="reader", password="secret"
             )
         )
@@ -36,7 +36,7 @@ def worker():
 def test_recovery_service_runs_once_and_stops():
     service = worker()
     service.should_subscribe_signals = False
-    service.run_once = Mock()
+    service.run_once = mock.Mock()
     service.start()
     service.run_once.assert_called_once_with()
     assert service._stop_event.is_set()
@@ -46,7 +46,7 @@ def test_recovery_service_runs_once_and_stops():
 def test_recovery_failure_stops_and_marks_unsuccessful(caplog):
     service = worker()
     service.should_subscribe_signals = False
-    service.run_once = Mock(side_effect=RuntimeError("recovery failure details"))
+    service.run_once = mock.Mock(side_effect=RuntimeError("recovery failure details"))
     service.start()
     service.run_once.assert_called_once_with()
     assert service.failed

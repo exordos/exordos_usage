@@ -14,15 +14,15 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import pathlib
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
-from psycopg.errors import CheckViolation
+from psycopg import errors
 from restalchemy.common import contexts
 
-ROOT = Path(__file__).parents[3]
+ROOT = pathlib.Path(__file__).parents[3]
 
 
 def test_upgrade_is_repeatable_and_uses_restalchemy_registry(dsn, migration_engine):
@@ -100,7 +100,7 @@ def test_single_collector_schema_has_no_source_column(dsn):
             " AND table_name IN ('usage_collector_state','usage_bindings','usage_intervals')"
         ).fetchall()
         assert all(row["column_name"] != "source_uuid" for row in columns)
-    with pytest.raises(CheckViolation):
+    with pytest.raises(errors.CheckViolation):
         with contexts.Context().session_manager() as session:
             session.execute(
                 "INSERT INTO usage_collector_state(id,next_window) VALUES (2,now())"

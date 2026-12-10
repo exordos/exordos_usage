@@ -17,19 +17,14 @@
 
 """Resource attribution history and atomically checkpointed usage intervals."""
 
-from datetime import datetime, timedelta, timezone
-from uuid import UUID
+import datetime
+import uuid
 
 from restalchemy.dm import filters, models, properties, relationships, types
 from restalchemy.storage.sql import orm
 
-from exordos_usage.user_api.dm.usage import (
-    CALCULATION_VERSION,
-    METRICS,
-    UsageUnit,
-    integrate,
-    milliseconds,
-)
+from exordos_usage.user_api.dm import usage
+from exordos_usage.user_api.dm.usage import METRICS
 
 
 class CollectorState(models.Model, orm.SQLStorableMixin):
@@ -85,7 +80,7 @@ class UsageInterval(models.Model, orm.SQLStorableMixin):
     )
     window_start = properties.property(types.UTCDateTimeZ(), required=True)
     unit = properties.property(
-        types.Enum([unit.value for unit in UsageUnit]), required=True
+        types.Enum([unit.value for unit in usage.UsageUnit]), required=True
     )
     quantity = properties.property(types.Decimal(min_value=0), required=True)
     covered_ms = properties.property(types.Integer(min_value=0), required=True)
@@ -97,7 +92,7 @@ class UsageInterval(models.Model, orm.SQLStorableMixin):
 class Store:
     def __init__(self, conn, window_seconds: int):
         self.conn = conn
-        self.window = timedelta(seconds=window_seconds)
+        self.window = datetime.timedelta(seconds=window_seconds)
 
     def lock(self, wait=False) -> bool:
         if wait:
@@ -122,12 +117,12 @@ class Store:
         )
         if state is None:
             state = CollectorState(
-                next_window=datetime.fromtimestamp(
-                    milliseconds(observed)
+                next_window=datetime.datetime.fromtimestamp(
+                    usage.milliseconds(observed)
                     // 1000
                     // int(self.window.total_seconds())
                     * int(self.window.total_seconds()),
-                    tz=timezone.utc,
+                    tz=datetime.timezone.utc,
                 ),
             )
             state.insert(session=self.conn)
@@ -166,9 +161,9 @@ class Store:
                 previous.valid_until = observed
                 previous.update(session=self.conn)
             UsageBinding(
-                resource_uuid=UUID(node),
-                realm_uuid=UUID(binding["realm_uuid"]),
-                project_id=UUID(binding["project_id"])
+                resource_uuid=uuid.UUID(node),
+                realm_uuid=uuid.UUID(binding["realm_uuid"]),
+                project_id=uuid.UUID(binding["project_id"])
                 if binding["project_id"]
                 else None,
                 valid_from=observed,
@@ -219,7 +214,7 @@ class Store:
                 len(METRICS),
             ),
         ).fetchall()
-        return [row["window_start"].astimezone(timezone.utc) for row in rows]
+        return [row["window_start"].astimezone(datetime.timezone.utc) for row in rows]
 
     def bindings_for_window(self, start, end):
         return UsageBinding.objects.get_all(
@@ -260,15 +255,15 @@ class Store:
             left = max(start, binding.valid_from)
             right = min(end, binding.valid_until or end)
             # PostgreSQL timestamps retain microseconds; sampling works in ms.
-            if milliseconds(right) - milliseconds(left) <= 0:
+            if usage.milliseconds(right) - usage.milliseconds(left) <= 0:
                 continue
             for raw, (metric, unit) in METRICS.items():
                 if (binding.uuid, metric, left, right) in retained:
                     continue
-                result = integrate(
+                result = usage.integrate(
                     samples.get((str(binding.resource_uuid), raw), []),
-                    milliseconds(left),
-                    milliseconds(right),
+                    usage.milliseconds(left),
+                    usage.milliseconds(right),
                     max_gap_ms,
                 )
                 UsageInterval(
@@ -282,7 +277,7 @@ class Store:
                     covered_ms=result.covered_ms,
                     expected_ms=result.expected_ms,
                     complete=result.complete,
-                    calculation_version=CALCULATION_VERSION,
+                    calculation_version=usage.CALCULATION_VERSION,
                 ).insert(session=self.conn)
         if not repair:
             state = self._state()

@@ -14,9 +14,9 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import datetime
 import logging
-from datetime import datetime, timedelta, timezone
-from uuid import UUID
+import uuid
 
 from gcl_iam import exceptions as iam_exceptions
 from gcl_iam import rules
@@ -25,10 +25,12 @@ from restalchemy.api import controllers
 from restalchemy.common import contexts, exceptions
 from restalchemy.dm import filters as sql_filters
 
-from exordos_usage.common.clients import Core, Ecosystem, Victoria
-from exordos_usage.user_api.dm import reports
-from exordos_usage.user_api.dm.models import UsageBinding
-from exordos_usage.user_api.dm.usage import milliseconds, utc
+from exordos_usage.common import clients
+from exordos_usage.user_api.dm import models, reports, usage
+
+Core = clients.Core
+Ecosystem = clients.Ecosystem
+Victoria = clients.Victoria
 
 
 class InvalidUsageQuery(exceptions.ValidationErrorException):
@@ -38,11 +40,11 @@ class InvalidUsageQuery(exceptions.ValidationErrorException):
 def select_project(iam, requested):
     iam.enforcer.enforce(rules.Rule("usage", "interval", "read"), do_raise=True)
     scope = iam.introspection_info().get("project_id")
-    if scope and requested and UUID(str(scope)) != UUID(requested):
+    if scope and requested and uuid.UUID(str(scope)) != uuid.UUID(requested):
         raise iam_exceptions.Forbidden()
     if not scope and not requested:
         raise InvalidUsageQuery()
-    return UUID(str(scope or requested))
+    return uuid.UUID(str(scope or requested))
 
 
 class HealthController(controllers.Controller):
@@ -90,17 +92,19 @@ class ReportController(controllers.Controller):
         context = contexts.get_context()
         try:
             project = select_project(context.iam_context, params.get("project_id"))
-            start, end = utc(params["start"]), utc(params["end"])
-            if end <= start or end - start > timedelta(days=31):
+            start, end = usage.utc(params["start"]), usage.utc(params["end"])
+            if end <= start or end - start > datetime.timedelta(days=31):
                 raise InvalidUsageQuery()
             if any(
                 value.minute % 5 or value.second or value.microsecond
                 for value in (start, end)
             ):
                 raise InvalidUsageQuery()
-            realm = UUID(params["realm_uuid"]) if "realm_uuid" in params else None
+            realm = uuid.UUID(params["realm_uuid"]) if "realm_uuid" in params else None
             resource = (
-                UUID(params["resource_uuid"]) if "resource_uuid" in params else None
+                uuid.UUID(params["resource_uuid"])
+                if "resource_uuid" in params
+                else None
             )
             metric = params.get("metric")
             if metric is not None and metric not in reports.METRIC_UNITS:
@@ -111,8 +115,8 @@ class ReportController(controllers.Controller):
             if self.view == "timeseries":
                 seconds = reports.STEPS[step]
                 points = (
-                    (milliseconds(end) - 1) // (seconds * 1000)
-                    - milliseconds(start) // (seconds * 1000)
+                    (usage.milliseconds(end) - 1) // (seconds * 1000)
+                    - usage.milliseconds(start) // (seconds * 1000)
                     + 1
                 )
                 if points > 2000:
@@ -123,7 +127,9 @@ class ReportController(controllers.Controller):
             limit = int(params.get("page_limit", "100"))
             if not 1 <= limit <= 200:
                 raise InvalidUsageQuery()
-            marker = UUID(params["page_marker"]) if "page_marker" in params else None
+            marker = (
+                uuid.UUID(params["page_marker"]) if "page_marker" in params else None
+            )
         except (ValueError, KeyError, OverflowError) as exc:
             raise InvalidUsageQuery() from exc
         result, next_marker = reports.read_report(
@@ -202,7 +208,7 @@ class NodeCurrentUsageController(controllers.Controller):
         if set(params) != {self.query_key} or len(params.getall(self.query_key)) != 1:
             raise self.query_error()
         try:
-            resource = UUID(params[self.query_key])
+            resource = uuid.UUID(params[self.query_key])
         except ValueError as exc:
             raise self.query_error() from exc
         authorization = self.request.headers.get("Authorization")
@@ -226,7 +232,7 @@ class NodeCurrentUsageController(controllers.Controller):
             settings = cfg.CONF.victoria
             result = Victoria(
                 settings.endpoint, settings.username, settings.password
-            ).current(node, datetime.now(timezone.utc))
+            ).current(node, datetime.datetime.now(datetime.timezone.utc))
         except UnsupportedHypervisorUsage:
             raise
         except Exception as exc:
@@ -246,7 +252,7 @@ class HypervisorCurrentUsageController(NodeCurrentUsageController):
         spec = body["driver_spec"]
         if spec["kind"] != "exordos_local_hyper" or not spec.get("node"):
             raise UnsupportedHypervisorUsage()
-        return UUID(spec["node"])
+        return uuid.UUID(spec["node"])
 
 
 class CurrentUsageController(controllers.Controller):
@@ -260,11 +266,11 @@ class CurrentUsageController(controllers.Controller):
         context = contexts.get_context()
         try:
             project = select_project(context.iam_context, params.get("project_id"))
-            realm = UUID(params["realm_uuid"])
+            realm = uuid.UUID(params["realm_uuid"])
         except (ValueError, KeyError) as exc:
             raise InvalidCurrentUsageQuery() from exc
         # Resolve ownership before making any external metrics request.
-        bindings = UsageBinding.objects.get_all(
+        bindings = models.UsageBinding.objects.get_all(
             session=context.get_session(),
             filters={
                 "project_id": sql_filters.EQ(project),
@@ -294,7 +300,9 @@ class CurrentUsageController(controllers.Controller):
         try:
             result = Victoria(
                 settings.endpoint, settings.username, settings.password
-            ).current(binding.resource_uuid, datetime.now(timezone.utc))
+            ).current(
+                binding.resource_uuid, datetime.datetime.now(datetime.timezone.utc)
+            )
         except Exception as exc:
             logging.getLogger(__name__).exception(
                 "Failed to read current resource usage"
